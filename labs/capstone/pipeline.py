@@ -57,13 +57,100 @@ def land_raw():
 @step
 def ingest_supplier_api() -> int:
     """Incremental, idempotent load of the supplier price API: a key per version and a stored cursor (Lab 2.1)."""
-    raise NotImplementedError("your code here")
+    import urllib.error
+    import urllib.parse
+    import urllib.request
+
+    def get(url: str, params: dict, tries: int = 6) -> dict:
+        """One page, with retries: 429 waits Retry-After, 503 and network errors back off 0.5, 1, 2 ... s."""
+        for attempt in range(tries):
+            try:
+                with urllib.request.urlopen(f"{url}/prices?{urllib.parse.urlencode(params)}", timeout=10) as r:
+                    return json.loads(r.read().decode("utf-8"))
+            except urllib.error.HTTPError as e:
+                if e.code == 429:
+                    time.sleep(float(e.headers.get("Retry-After", "0.5")))
+                elif e.code >= 500:
+                    time.sleep(0.5 * 2 ** attempt)
+                else:
+                    raise
+            except urllib.error.URLError:
+                time.sleep(0.5 * 2 ** attempt)
+        raise RuntimeError(f"supplier API still failing after {tries} tries")
+
+    con = Q.connect(DB)
+    con.execute("CREATE SCHEMA IF NOT EXISTS raw")
+    con.execute("""CREATE TABLE IF NOT EXISTS raw.supplier_prices (
+        price_id VARCHAR, product_id VARCHAR, supplier_name VARCHAR, cost VARCHAR, currency VARCHAR, unit VARCHAR,
+        valid_from DATE, updated_at TIMESTAMPTZ, incoterm VARCHAR, loaded_at TIMESTAMPTZ DEFAULT now(),
+        PRIMARY KEY (price_id, updated_at))""")
+    con.execute("CREATE TABLE IF NOT EXISTS raw._load_state (source VARCHAR PRIMARY KEY, cursor VARCHAR, updated TIMESTAMPTZ)")
+    cols = ["price_id", "product_id", "supplier_name", "cost", "currency", "unit", "valid_from", "updated_at", "incoterm"]
+
+    row = con.execute("SELECT cursor FROM raw._load_state WHERE source = 'supplier_prices'").fetchall()
+    since = row[0][0] if row else ""
+    api = Q.SupplierAPI(release=2)                    # everything published up to 31 October
+    try:
+        records, params = [], {"updated_since": since}
+        while True:
+            page = get(api.url, params)
+            records += page["data"]
+            if not page["next_cursor"]:
+                break
+            params = {"cursor": page["next_cursor"]}
+    finally:
+        api.stop()
+
+    before = con.execute("SELECT count(*) FROM raw.supplier_prices").fetchall()[0][0]
+    if records:
+        con.executemany(f"INSERT OR IGNORE INTO raw.supplier_prices ({', '.join(cols)}) VALUES ({', '.join('?' * len(cols))})",
+                        [[r.get(c) for c in cols] for r in records])
+        con.execute("INSERT OR REPLACE INTO raw._load_state VALUES ('supplier_prices', ?, now())",
+                    [max(r["updated_at"] for r in records)])
+    new = con.execute("SELECT count(*) FROM raw.supplier_prices").fetchall()[0][0] - before
+    con.close()
+    REPORT["api_new_rows"] = new
+    print(f"  supplier API: {len(records)} records fetched since '{since}', {new} new versions inserted")
+    return new
 
 
 @step
 def ingest_supplier_changes() -> int:
     """Apply the change feed by log position and keep supplier history as a type 2 table (Lab 2.3)."""
-    raise NotImplementedError("your code here")
+    S = Q.posix(Q.RAW / "suppliers")
+    con = Q.connect(DB)
+    con.execute("CREATE SCHEMA IF NOT EXISTS raw")
+    con.execute(f"""CREATE OR REPLACE TABLE raw.supplier_history AS
+    WITH feed AS (                         -- one row per change: duplicates removed, ordered by log position (lsn)
+        SELECT op, before, after, source.lsn AS lsn, make_timestamptz(source.ts_ms * 1000) AS changed_at
+        FROM read_json('{S}/supplier_changes.jsonl', format = 'newline_delimited')
+        QUALIFY row_number() OVER (PARTITION BY source.lsn ORDER BY ts_ms) = 1
+    ),
+    versions AS (                          -- the 1 August snapshot, then every create, update and delete
+        SELECT * EXCLUDE (supplier_id), supplier_id, TIMESTAMPTZ '2026-08-01 00:00:00+03' AS valid_from,
+               0 AS lsn, false AS is_delete
+        FROM read_csv('{S}/suppliers_2026-08-01.csv', all_varchar = true)
+        UNION ALL BY NAME
+        SELECT unnest(after), changed_at AS valid_from, lsn, false AS is_delete FROM feed WHERE op IN ('c', 'u')
+        UNION ALL BY NAME
+        SELECT before.supplier_id AS supplier_id, changed_at AS valid_from, lsn, true AS is_delete FROM feed WHERE op = 'd'
+    ),
+    ranged AS (                            -- each version ends where the next change of the same supplier starts
+        SELECT *, lead(valid_from) OVER (PARTITION BY supplier_id ORDER BY lsn) AS valid_to FROM versions
+    )
+    SELECT supplier_id, name_en, name_ar, country, currency, CAST(payment_terms_days AS VARCHAR) AS payment_terms_days,
+           contact_name, contact_email, iban, contract_ref, valid_from, valid_to
+    FROM ranged WHERE NOT is_delete ORDER BY supplier_id, valid_from""")
+    n, current, overlaps = con.execute("""SELECT
+        (SELECT count(*) FROM raw.supplier_history),
+        (SELECT count(*) FROM raw.supplier_history WHERE valid_to IS NULL),
+        (SELECT count(*) FROM raw.supplier_history a JOIN raw.supplier_history b USING (supplier_id)
+         WHERE a.valid_from < b.valid_from AND coalesce(a.valid_to, TIMESTAMPTZ '9999-12-31 00:00:00+00') > b.valid_from)
+        """).fetchall()[0]
+    con.close()
+    REPORT["supplier_history"] = {"versions": n, "current": current, "overlaps": overlaps}
+    print(f"  supplier history: {n} versions, {current} current, {overlaps} overlapping ranges")
+    return n
 
 
 @step
@@ -142,3 +229,4 @@ if __name__ == "__main__":
     p.add_argument("--backfill", metavar="YYYY-MM", help="after a fix: rebuild this month of the monthly mart only")
     args = p.parse_args()
     main(args.batch, args.backfill)
+
