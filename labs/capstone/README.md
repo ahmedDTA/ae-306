@@ -4,7 +4,7 @@
 
 [Modern Data Engineering - SDAIA Academy](https://github.com/SDAIAAcademy/ae-306)
 
-**Author:** <!-- TODO: your full name --> Ahmed
+**Author:** <!-- TODO: your full name --> Ahmed alkhayri
 **Engine and tools:** DuckDB (warehouse and SQL models), plain Python with a stored load state (ingestion), the ODCS contract compiled to SQL by `contract_gate.py`, PyIceberg with a SQLite catalogue (table format). Chosen because everything runs on a laptop CPU or in Colab with no Docker, keys or cloud account, and the whole pipeline finishes in about 5 seconds.
 
 ## How to run
