@@ -1,0 +1,100 @@
+Thu Dec  3 08:58:31 AM UTC 2026
+land_raw               done in 0.29 s
+  supplier API: 0 records fetched since '2026-10-30T20:00:00+03:00', 0 new versions inserted
+ingest_supplier_api    done in 0.56 s
+  supplier history: 52 versions, 19 current, 0 overlapping ranges
+ingest_supplier_changes done in 0.07 s
+  contract: 2 of 15 checks failed on batch_2026-11-01.jsonl: ['cost_present', 'cost_positive_number']
+contract_gate          done in 0.07 s
+contract failed: ['cost_present', 'cost_positive_number'] - the mart is not refreshed
+
+0 of 0 tests passed; report: artifacts/capstone/run_report.json
+Thu Dec  3 08:58:32 AM UTC 2026
+land_raw               done in 0.34 s
+  supplier API: 0 records fetched since '2026-10-30T20:00:00+03:00', 0 new versions inserted
+ingest_supplier_api    done in 0.56 s
+  supplier history: 52 versions, 19 current, 0 overlapping ranges
+ingest_supplier_changes done in 0.07 s
+  contract: all 15 checks passed on batch_2026-11-01_fixed.jsonl; 0 new price versions landed
+contract_gate          done in 0.08 s
+  built 11 models; fct_order_line has 17,665 rows
+build_models           done in 0.22 s
+  15 of 15 tests passed
+run_tests              done in 0.07 s
+  iceberg: 17,665 rows, 9 snapshot(s), read back by duckdb iceberg_scan
+write_iceberg          done in 1.41 s
+  governance: 8 of 8 access tests passed
+govern                 done in 0.77 s
+
+25 of 25 tests passed; report: artifacts/capstone/run_report.json
+PASS fct_grain_one_row_per_order_line
+PASS fct_keys_not_null
+PASS fct_customer_in_dim
+PASS fct_product_in_dim
+PASS fct_supplier_version_found
+PASS fct_every_line_costed
+PASS fct_only_confirmed_orders
+PASS freight_allocated_once
+PASS dim_supplier_no_overlaps
+PASS supplier_prices_unique_versions
+PASS reconcile_q1_monthly
+PASS reconcile_q2_type_city
+PASS reconcile_q3_country_at_order
+PASS reconcile_q4_category_month
+PASS reconcile_q5_city_after_freight
+PASS iceberg_second_engine_matches_finance
+PASS iceberg_earlier_snapshot_readable
+PASS gov_every_field_classified
+PASS gov_no_personal_field_public
+PASS gov_analyst_no_full_mobile
+PASS gov_analyst_no_full_email
+PASS gov_analyst_no_iban
+PASS gov_dropped_fields_absent
+PASS gov_analyst_read_only
+PASS gov_masking_keeps_q5
+Thu Dec  3 08:58:37 AM UTC 2026
+land_raw               done in 0.29 s
+  supplier API: 0 records fetched since '2026-10-30T20:00:00+03:00', 0 new versions inserted
+ingest_supplier_api    done in 0.56 s
+  supplier history: 52 versions, 19 current, 0 overlapping ranges
+ingest_supplier_changes done in 0.08 s
+  contract: all 15 checks passed on batch_2026-11-01_fixed.jsonl; 0 new price versions landed
+contract_gate          done in 0.08 s
+  built 11 models; fct_order_line has 17,665 rows
+build_models           done in 0.25 s
+  backfill 2026-10: 1 row rebuilt, other months untouched: True
+backfill               done in 0.09 s
+  15 of 15 tests passed
+run_tests              done in 0.11 s
+  iceberg: 17,665 rows, 11 snapshot(s), read back by duckdb iceberg_scan
+write_iceberg          done in 1.94 s
+  governance: 8 of 8 access tests passed
+govern                 done in 0.74 s
+
+26 of 26 tests passed; report: artifacts/capstone/run_report.json
+PASS backfill_other_months_untouched
+PASS fct_grain_one_row_per_order_line
+PASS fct_keys_not_null
+PASS fct_customer_in_dim
+PASS fct_product_in_dim
+PASS fct_supplier_version_found
+PASS fct_every_line_costed
+PASS fct_only_confirmed_orders
+PASS freight_allocated_once
+PASS dim_supplier_no_overlaps
+PASS supplier_prices_unique_versions
+PASS reconcile_q1_monthly
+PASS reconcile_q2_type_city
+PASS reconcile_q3_country_at_order
+PASS reconcile_q4_category_month
+PASS reconcile_q5_city_after_freight
+PASS iceberg_second_engine_matches_finance
+PASS iceberg_earlier_snapshot_readable
+PASS gov_every_field_classified
+PASS gov_no_personal_field_public
+PASS gov_analyst_no_full_mobile
+PASS gov_analyst_no_full_email
+PASS gov_analyst_no_iban
+PASS gov_dropped_fields_absent
+PASS gov_analyst_read_only
+PASS gov_masking_keeps_q5

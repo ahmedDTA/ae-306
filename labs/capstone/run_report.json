@@ -1,0 +1,131 @@
+{
+ "steps": [
+  {
+   "step": "land_raw",
+   "status": "done",
+   "seconds": 0.34
+  },
+  {
+   "step": "ingest_supplier_api",
+   "status": "done",
+   "seconds": 0.56
+  },
+  {
+   "step": "ingest_supplier_changes",
+   "status": "done",
+   "seconds": 0.07
+  },
+  {
+   "step": "contract_gate",
+   "status": "done",
+   "seconds": 0.08
+  },
+  {
+   "step": "build_models",
+   "status": "done",
+   "seconds": 0.22
+  },
+  {
+   "step": "run_tests",
+   "status": "done",
+   "seconds": 0.07
+  },
+  {
+   "step": "write_iceberg",
+   "status": "done",
+   "seconds": 1.41
+  },
+  {
+   "step": "govern",
+   "status": "done",
+   "seconds": 0.77
+  }
+ ],
+ "row_counts": {
+  "mart.dim_customer": 240,
+  "mart.dim_product": 58,
+  "mart.dim_supplier": 52,
+  "mart.fct_order_line": 17665,
+  "mart.margin_monthly": 3,
+  "raw._load_state": 1,
+  "raw.customers": 239,
+  "raw.customers_full": 239,
+  "raw.incoming": 37,
+  "raw.order_lines": 18630,
+  "raw.orders": 5257,
+  "raw.prices": 102,
+  "raw.products": 58,
+  "raw.shipments": 5050,
+  "raw.supplier_history": 52,
+  "raw.supplier_prices": 164,
+  "raw.suppliers_full": 19,
+  "stg.customers": 239,
+  "stg.order_lines": 18403,
+  "stg.orders": 5257,
+  "stg.prices": 102,
+  "stg.products": 58,
+  "stg.shipments": 5050
+ },
+ "tests": {
+  "fct_grain_one_row_per_order_line": true,
+  "fct_keys_not_null": true,
+  "fct_customer_in_dim": true,
+  "fct_product_in_dim": true,
+  "fct_supplier_version_found": true,
+  "fct_every_line_costed": true,
+  "fct_only_confirmed_orders": true,
+  "freight_allocated_once": true,
+  "dim_supplier_no_overlaps": true,
+  "supplier_prices_unique_versions": true,
+  "reconcile_q1_monthly": true,
+  "reconcile_q2_type_city": true,
+  "reconcile_q3_country_at_order": true,
+  "reconcile_q4_category_month": true,
+  "reconcile_q5_city_after_freight": true,
+  "iceberg_second_engine_matches_finance": true,
+  "iceberg_earlier_snapshot_readable": true,
+  "gov_every_field_classified": true,
+  "gov_no_personal_field_public": true,
+  "gov_analyst_no_full_mobile": true,
+  "gov_analyst_no_full_email": true,
+  "gov_analyst_no_iban": true,
+  "gov_dropped_fields_absent": true,
+  "gov_analyst_read_only": true,
+  "gov_masking_keeps_q5": true
+ },
+ "api_new_rows": 0,
+ "supplier_history": {
+  "versions": 52,
+  "current": 19,
+  "overlaps": 0
+ },
+ "contract_batch": "batch_2026-11-01_fixed.jsonl",
+ "contract_checks": {
+  "price_versions_unique": true,
+  "batch_not_empty": true,
+  "price_id_present": true,
+  "price_id_not_null": true,
+  "product_id_present": true,
+  "product_known": true,
+  "supplier_name_present": true,
+  "cost_present": true,
+  "cost_positive_number": true,
+  "currency_present": true,
+  "currency_accepted": true,
+  "unit_present": true,
+  "unit_accepted": true,
+  "valid_from_present": true,
+  "updated_at_present": true
+ },
+ "contract_failed_checks": [],
+ "iceberg": {
+  "rows": 17665,
+  "snapshots": 9,
+  "first_snapshot": 1745945393175324920,
+  "first_snapshot_rows": 17665,
+  "second_engine": "duckdb iceberg_scan",
+  "partitions": 3
+ },
+ "mart_refreshed": true,
+ "total_seconds": 3.52
+}
