@@ -156,7 +156,29 @@ def ingest_supplier_changes() -> int:
 @step
 def contract_gate(batch_file: str) -> bool:
     """Land the November batch and run the ODCS contract; True when the refresh may go on (Lab 3.3)."""
-    raise NotImplementedError("your code here")
+    contract = G.load(LABS / "contracts" / "supplier_prices.odcs.yaml")
+    path = Q.posix(Q.RAW / "supplier_api" / batch_file)
+    con = Q.connect(DB)
+    # the batch lands in a quarantine table first; nothing downstream reads it
+    con.execute(f"CREATE OR REPLACE TABLE raw.incoming AS SELECT * FROM read_json('{path}', format = 'newline_delimited')")
+    results = G.run(con, contract, "raw.incoming")
+    failed = [r["id"] for r in results if not r["passed"]]
+    REPORT["contract_batch"] = batch_file
+    REPORT["contract_checks"] = {r["id"]: r["passed"] for r in results}
+    REPORT["contract_failed_checks"] = failed
+    if failed:
+        con.close()
+        print(f"  contract: {len(failed)} of {len(results)} checks failed on {batch_file}: {failed}")
+        return False                         # exactly False: main() then skips the refresh
+    cols = ["price_id", "product_id", "supplier_name", "cost", "currency", "unit", "valid_from", "updated_at", "incoterm"]
+    have = {r[0] for r in con.execute("SELECT column_name FROM (DESCRIBE raw.incoming)").fetchall()}
+    select = ", ".join(c if c in have else f"NULL AS {c}" for c in cols)
+    before = con.execute("SELECT count(*) FROM raw.supplier_prices").fetchall()[0][0]
+    con.execute(f"INSERT OR IGNORE INTO raw.supplier_prices ({', '.join(cols)}) SELECT {select} FROM raw.incoming")
+    added = con.execute("SELECT count(*) FROM raw.supplier_prices").fetchall()[0][0] - before
+    con.close()
+    print(f"  contract: all {len(results)} checks passed on {batch_file}; {added} new price versions landed")
+    return True
 
 
 @step
@@ -227,6 +249,9 @@ if __name__ == "__main__":
     p = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     p.add_argument("--batch", choices=["fixed", "broken"], default="fixed")
     p.add_argument("--backfill", metavar="YYYY-MM", help="after a fix: rebuild this month of the monthly mart only")
+    args = p.parse_args()
+    main(args.batch, args.backfill)
+
     args = p.parse_args()
     main(args.batch, args.backfill)
 
