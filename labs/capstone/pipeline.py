@@ -196,7 +196,25 @@ def build_models() -> dict:
 @step
 def backfill(month: str) -> int:
     """After a fix, rebuild one month of the monthly mart and leave the other months as they were (Lab 3.4)."""
-    raise NotImplementedError("your code here")
+    if not re.fullmatch(r"\d{4}-\d{2}", month):
+        raise ValueError(f"--backfill takes YYYY-MM, not {month!r}")
+    con = Q.connect(DB)
+    others = "SELECT * FROM mart.margin_monthly WHERE month <> ? ORDER BY month"
+    before = con.execute(others, [month]).fetchall()
+    con.execute("BEGIN")                                         # one transaction: all of the month or none
+    con.execute("DELETE FROM mart.margin_monthly WHERE month = ?", [month])
+    con.execute("""INSERT INTO mart.margin_monthly
+        SELECT strftime(order_date, '%Y-%m') AS month, round(sum(revenue), 2), round(sum(cost), 2),
+               round(sum(revenue) - sum(cost), 2), round(100 * (sum(revenue) - sum(cost)) / sum(revenue), 2)
+        FROM mart.fct_order_line WHERE strftime(order_date, '%Y-%m') = ? GROUP BY 1""", [month])
+    con.execute("COMMIT")
+    rebuilt = con.execute("SELECT count(*) FROM mart.margin_monthly WHERE month = ?", [month]).fetchall()[0][0]
+    untouched = con.execute(others, [month]).fetchall() == before
+    con.close()
+    REPORT["backfill"] = {"month": month, "rows_rebuilt": rebuilt, "other_months_untouched": untouched}
+    REPORT["tests"]["backfill_other_months_untouched"] = untouched
+    print(f"  backfill {month}: {rebuilt} row rebuilt, other months untouched: {untouched}")
+    return rebuilt
 
 
 @step
@@ -262,13 +280,148 @@ def run_tests() -> dict:
 @step
 def write_iceberg() -> int:
     """The mart as an Iceberg table partitioned by month of the order date (Lab 4.1)."""
-    raise NotImplementedError("your code here")
+    import pyarrow as pa
+    from pyiceberg.catalog.sql import SqlCatalog
+    from pyiceberg.transforms import MonthTransform
+
+    con = Q.connect(DB)
+    mart = Q.mart_table(con)
+    con.close()
+    mart = mart.cast(pa.schema([pa.field(f.name, pa.float64() if pa.types.is_decimal(f.type) else f.type)
+                                for f in mart.schema]))
+    wh = OUT / "iceberg"
+    wh.mkdir(parents=True, exist_ok=True)
+    catalog = SqlCatalog("qafila", uri=f"sqlite:///{Q.posix(wh)}/catalog.db", warehouse=Q.posix(wh))
+    catalog.create_namespace_if_not_exists("mart")
+    if not catalog.table_exists("mart.margin_lines"):
+        table = catalog.create_table("mart.margin_lines", schema=mart.schema)
+        with table.update_spec() as spec:
+            spec.add_field("order_date", MonthTransform(), "order_month")
+    table = catalog.load_table("mart.margin_lines")
+    table.overwrite(mart)                       # a new snapshot each run; earlier snapshots stay readable
+    table = catalog.load_table("mart.margin_lines")
+    snaps = table.inspect.snapshots().to_pandas()
+
+    # second engine: DuckDB reads the same table (iceberg extension if available, else the Arrow scan)
+    import duckdb
+    duck = duckdb.connect()
+    sql = "SELECT month, round(sum(margin), 2) FROM {src} GROUP BY 1 ORDER BY 1"
+    try:
+        duck.execute("INSTALL iceberg")
+        duck.execute("LOAD iceberg")
+        meta = table.metadata_location.split("://", 1)[-1]
+        by_duck = duck.execute(sql.format(src=f"iceberg_scan('{meta}')")).fetchall()
+        engine = "duckdb iceberg_scan"
+    except Exception:  # noqa: BLE001 - no internet for the extension: DuckDB over the PyIceberg scan
+        arrow = table.scan().to_arrow()
+        by_duck = duck.execute(sql.format(src="arrow")).fetchall()
+        engine = "duckdb over arrow scan"
+    ref = {r["month"]: r["margin"] for r in Q.reference("finance_answers")["q1_monthly"]}
+    REPORT["tests"]["iceberg_second_engine_matches_finance"] = all(abs(m - ref[mo]) < 1 for mo, m in by_duck) and len(by_duck) == 3
+
+    # time travel: the first snapshot is still queryable
+    first = int(snaps.snapshot_id.iloc[0])
+    old_rows = table.scan(snapshot_id=first).to_arrow().num_rows
+    REPORT["iceberg"] = {"rows": mart.num_rows, "snapshots": len(snaps), "first_snapshot": first,
+                         "first_snapshot_rows": old_rows, "second_engine": engine,
+                         "partitions": len(table.inspect.partitions())}
+    REPORT["tests"]["iceberg_earlier_snapshot_readable"] = old_rows > 0
+    print(f"  iceberg: {mart.num_rows:,} rows, {len(snaps)} snapshot(s), read back by {engine}")
+    return mart.num_rows
+
+
+# my own classification register (national levels: Top Secret, Secret, Restricted, Public)
+# field -> (level, personal?, how the analyst sees it)
+REGISTER = {
+    "customers.customer_id": ("Restricted", False, "keep"),
+    "customers.name": ("Restricted", False, "keep"),
+    "customers.customer_type": ("Public", False, "keep"),
+    "customers.city": ("Public", False, "keep"),
+    "customers.contact_name": ("Secret", True, "mask"),
+    "customers.mobile": ("Secret", True, "mask"),
+    "customers.email": ("Secret", True, "mask"),
+    "customers.cr_number": ("Restricted", False, "drop"),
+    "customers.credit_limit_sar": ("Secret", False, "drop"),
+    "customers.created_at": ("Restricted", False, "drop"),
+    "suppliers.supplier_id": ("Restricted", False, "keep"),
+    "suppliers.name_en": ("Restricted", False, "keep"),
+    "suppliers.name_ar": ("Restricted", False, "keep"),
+    "suppliers.country": ("Public", False, "keep"),
+    "suppliers.currency": ("Public", False, "keep"),
+    "suppliers.payment_terms_days": ("Secret", False, "drop"),
+    "suppliers.contact_name": ("Secret", True, "mask"),
+    "suppliers.contact_email": ("Secret", True, "mask"),
+    "suppliers.iban": ("Secret", False, "drop"),
+    "suppliers.contract_ref": ("Secret", False, "drop"),
+}
 
 
 @step
 def govern() -> dict:
     """Minimise, mask for the analyst role in its own database, and test access (Lab 4.4)."""
-    raise NotImplementedError("your code here")
+    import duckdb
+    analyst_db = OUT / "analyst.duckdb"
+    analyst_db.unlink(missing_ok=True)
+    (OUT / "classification_register.json").write_text(json.dumps(REGISTER, indent=1, ensure_ascii=False), encoding="utf-8")
+    con = Q.connect(DB)
+    con.execute(f"CREATE OR REPLACE TABLE raw.customers_full AS SELECT * FROM read_csv('{Q.posix(Q.EXTRACTS)}/customers.csv', all_varchar = true)")
+    con.execute(f"CREATE OR REPLACE TABLE raw.suppliers_full AS SELECT * FROM read_csv('{Q.posix(Q.RAW)}/suppliers/suppliers_2026-10-31.csv', all_varchar = true)")
+    masks = {  # how each masked field looks to the analyst
+        "contact_name": r"regexp_replace(contact_name, '(\w)\w*', '\1.', 'g')",
+        "mobile": "left(mobile, 4) || repeat('*', length(mobile) - 6) || right(mobile, 2)",
+        "email": "regexp_replace(email, '^[^@]+', '***')",
+        "contact_email": "regexp_replace(contact_email, '^[^@]+', '***')",
+    }
+
+    def select(table: str, src: str) -> str:
+        cols = []
+        for field, (_, _, action) in REGISTER.items():
+            t, c = field.split(".")
+            if t == table and action == "keep":
+                cols.append(c)
+            elif t == table and action == "mask":
+                cols.append(f"{masks[c]} AS {c}")
+        return f"SELECT {', '.join(cols)} FROM {src}"   # 'drop' fields never leave the warehouse
+
+    con.execute(f"ATTACH '{Q.posix(analyst_db)}' AS analyst")
+    con.execute(f"CREATE TABLE analyst.customers AS {select('customers', 'raw.customers_full')}")
+    con.execute(f"CREATE TABLE analyst.suppliers AS {select('suppliers', 'raw.suppliers_full')}")
+    con.execute("""CREATE TABLE analyst.margin_lines AS
+        SELECT f.order_id, f.line_no, f.order_date, c.customer_type, c.city, p.category,
+               coalesce(s.country, 'Unknown') AS supplier_country, f.qty_pieces, f.revenue, f.cost, f.freight
+        FROM mart.fct_order_line f JOIN mart.dim_customer c USING (customer_id)
+        JOIN mart.dim_product p USING (product_id) LEFT JOIN mart.dim_supplier s USING (supplier_key)""")
+    con.execute("DETACH analyst")
+    con.close()
+
+    # access tests, run on the analyst's own read-only connection
+    a = duckdb.connect(str(analyst_db), read_only=True)
+    values = []
+    for s, t in a.execute("SELECT table_schema, table_name FROM information_schema.tables").fetchall():
+        for row in a.execute(f"SELECT * FROM {s}.{t}").fetchall():
+            values += [str(v) for v in row if v is not None]
+    columns = {r[0] for r in a.execute("SELECT column_name FROM information_schema.columns").fetchall()}
+    try:
+        a.execute("CREATE TABLE hack (x INT)")
+        read_only = False
+    except Exception:  # noqa: BLE001 - expected: the analyst cannot write
+        read_only = True
+    q5 = {r["city"]: r["margin"] for r in Q.reference("finance_answers")["q5_city_after_freight"]}
+    mine = dict(a.execute("SELECT city, sum(revenue) - sum(cost) FROM margin_lines GROUP BY 1").fetchall())
+    a.close()
+    tests = {
+        "gov_every_field_classified": all(v[0] in ("Top Secret", "Secret", "Restricted", "Public") for v in REGISTER.values()),
+        "gov_no_personal_field_public": all(v[0] != "Public" for v in REGISTER.values() if v[1]),
+        "gov_analyst_no_full_mobile": not any(re.search(r"\+9665\d{8}", v) for v in values),
+        "gov_analyst_no_full_email": not any(re.search(r"[A-Za-z0-9._-]+[A-Za-z0-9]@", v) for v in values),
+        "gov_analyst_no_iban": not any(re.search(r"\b[A-Z]{2}\d{20}\b", v) for v in values) and "iban" not in columns,
+        "gov_dropped_fields_absent": not columns & {"cr_number", "credit_limit_sar", "payment_terms_days", "contract_ref"},
+        "gov_analyst_read_only": read_only,
+        "gov_masking_keeps_q5": all(abs(float(mine[c]) - q5[c]) < 1 for c in q5),
+    }
+    REPORT["tests"].update(tests)
+    print(f"  governance: {sum(tests.values())} of {len(tests)} access tests passed")
+    return tests
 
 
 def report():
