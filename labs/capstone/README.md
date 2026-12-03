@@ -152,14 +152,14 @@ contract failed: ['cost_present', 'cost_positive_number'] - the mart is not refr
 
 ## Evidence
 
-- [run_log.txt](labs/capstone/run_log.txt): timestamped log of the three runs (broken, fixed, backfill)
-- [run_report.json](labs/capstone/run_report.json): run report of the fixed-batch run
+- [run_log.txt](run_log.txt): timestamped log of the three runs (broken, fixed, backfill)
+- [run_report.json](run_report.json): run report of the fixed-batch run
 - Screenshots of the runs in Colab:
-  - [Screenshot 2026-12-03 114020.png](labs/capstone/Screenshot%202026-12-03%20114020.png)
-  - [Screenshot 2026-12-03 114335.png](labs/capstone/Screenshot%202026-12-03%20114335.png)
-  - [Screenshot 2026-12-03 115623.png](labs/capstone/Screenshot%202026-12-03%20115623.png)
-  - [Screenshot 2026-12-03 115635.png](labs/capstone/Screenshot%202026-12-03%20115635.png)
-  - [Screenshot 2026-12-03 115641.png](labs/capstone/Screenshot%202026-12-03%20115641.png)
+  - [Screenshot 2026-12-03 114020.png](Screenshot%202026-12-03%20114020.png)
+  - [Screenshot 2026-12-03 114335.png](Screenshot%202026-12-03%20114335.png)
+  - [Screenshot 2026-12-03 115623.png](Screenshot%202026-12-03%20115623.png)
+  - [Screenshot 2026-12-03 115635.png](Screenshot%202026-12-03%20115635.png)
+  - [Screenshot 2026-12-03 115641.png](Screenshot%202026-12-03%20115641.png)
 - The commit history of this repository
 
 ## AI assistance
