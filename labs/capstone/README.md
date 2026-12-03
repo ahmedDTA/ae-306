@@ -1,107 +1,126 @@
-# Capstone · The Qafila margin mart
+Qafila margin mart
+One mart that answers finance's five gross-margin questions for Qafila Trading, built from the nightly order extracts, the supplier price API and the supplier change feed, and protected from a broken supplier feed by a data contract.
 
-The capstone is individual. You build **Qafila Trading's margin mart, from the raw extracts to an Apache Iceberg
-table**, either on the starter in this folder or on your own code. You publish it in a **public repository**. The
-assessor re-runs it from a clean checkout. Then you defend it in an **eight-minute defence**: one modelling decision
-of your choice, and one transformation the assessor selects.
+Modern Data Engineering - SDAIA Academy
 
-## The brief
+Author: Ahmed Engine and tools: DuckDB (warehouse and SQL models), plain Python with a stored load state (ingestion), the ODCS contract compiled to SQL by contract_gate.py, PyIceberg with a SQLite catalogue (table format). Chosen because everything runs on a laptop CPU or in Colab with no Docker, keys or cloud account, and the whole pipeline finishes in about 5 seconds.
 
-Finance cannot agree with sales on the gross margin. The old report counts cancelled orders and re-sent lines, joins
-freight at the wrong grain and prices every line at today's supplier cost. Qafila wants one mart that answers the
-finance team's five questions (`data/reference/finance_answers.json`) and that a broken supplier feed cannot corrupt.
-
-Your mart must:
-
-1. **Ingest** the supplier price API incrementally (a key per version and a stored cursor: a re-run adds nothing) and
-   apply the supplier change feed in log order, keeping supplier history as a type 2 table with no overlapping ranges.
-2. **Model** a star schema at order-line grain: the fact, the customer, product and supplier dimensions, and a monthly
-   margin table. Each line is costed at the supplier price valid on its order date, and freight is allocated once.
-3. **Test** the grain, the keys, the relationships and the reconciliation with finance's answers, and gate every
-   supplier batch with the data contract (`contracts/supplier_prices.odcs.yaml`, or your own version of it).
-4. **Orchestrate** the steps so that a batch that breaks the contract blocks the refresh and leaves yesterday's mart
-   in place, with retries on the API and a backfill of the affected month after the fix.
-5. **Store** the mart as an Iceberg table partitioned by month, read it from a second engine, and query an earlier
-   snapshot.
-6. **Govern** the customer and supplier fields: a classification register under the national levels, minimisation,
-   masking for the analyst role and access tests.
-
-Use the course's synthetic data, or data you generate yourself. No personal data and no internal data from your entity.
-
-## Rubric
-
-| Criterion | Points |
-|---|---|
-| Correctness of the mart | 25 |
-| Ingestion and history | 20 |
-| Tests and contract | 20 |
-| Orchestration and recovery | 15 |
-| Table format and governance | 10 |
-| Reproducibility | 10 |
-
-The repository is assessed on this rubric. The defence then confirms that the work is yours.
-
-**AI policy.** AI-full: coding agents are allowed. Any transformation an agent wrote must pass your own tests, and
-you explain it in the defence. Keep their transcripts and your run logs with timestamps. They are
-part of the evidence of authorship, together with the commit history and the defence.
-
-## Your repository
-
-The assessor clones your repository and runs it with nothing else on the machine, so it must hold everything the
-pipeline reads. Two ways to get there:
-
-- **Fork the course repository** and build in `labs/capstone/`. Everything the starter imports is already there.
-- **Start an empty repository** and copy what the starter needs from `labs/`: `capstone/`, `qafila.py`,
-  `qafila_data.py`, `contract_gate.py`, `contracts/`, `models/`, `data/`, `pyproject.toml` and `uv.lock`, keeping the
-  same layout.
-
-Either way, state the exact commands of a run in your README, and try them yourself in a fresh clone before you submit.
-
-## Getting started
-
-```bash
+How to run
 cd labs
-uv run python capstone/pipeline.py                  # runs the steps you have built; the others are reported
-uv run python capstone/pipeline.py --batch broken   # the November batch that breaks the contract
-uv run python capstone/pipeline.py --backfill 2026-10   # after the fix: rebuild one month of the mart only
-```
+uv sync
+uv run python capstone/pipeline.py                      # fixed batch: the mart is refreshed
+uv run python capstone/pipeline.py --batch broken       # broken batch: the refresh is blocked
+uv run python capstone/pipeline.py --backfill 2026-10   # after the fix: rebuild October only
+It runs from a clean clone with no keys and no downloads beyond the packages. Each run writes labs/artifacts/capstone/run_report.json; copies of the reports are in labs/capstone/evidence/.
 
-`pipeline.py` has the nine steps of the mart, each with a docstring and a `NotImplementedError` to replace. The first
-step, landing the raw extracts, is done for you. Each run writes `artifacts/capstone/run_report.json` with row counts,
-test results and the run time of each step. Commit a copy of the last report of each kind (fixed and broken batch) as
-evidence.
+Results of the last run
+Table	Rows
+fact mart.fct_order_line (order line)	17,665
+mart.dim_customer (incl. the Unknown member)	240
+mart.dim_product	58
+mart.dim_supplier (type 2 versions)	52 (19 current)
+mart.margin_monthly	3
+raw.supplier_prices (price versions, after the November batch)	164
+Test	Result
+fct_grain_one_row_per_order_line	PASS
+fct_keys_not_null	PASS
+fct_customer_in_dim	PASS
+fct_product_in_dim	PASS
+fct_supplier_version_found	PASS
+fct_every_line_costed	PASS
+fct_only_confirmed_orders	PASS
+freight_allocated_once	PASS
+dim_supplier_no_overlaps	PASS
+supplier_prices_unique_versions	PASS
+reconcile_q1 … reconcile_q5 (5 tests)	PASS
+backfill_other_months_untouched	PASS
+iceberg_second_engine_matches_finance	PASS
+iceberg_earlier_snapshot_readable	PASS
+gov_* access tests (8 tests)	PASS
+Total	26 of 26 (25 without --backfill)
+Step	Seconds
+land_raw	0.19
+ingest_supplier_api	0.54
+ingest_supplier_changes	0.06
+contract_gate	0.05
+build_models	0.12
+backfill	0.03
+run_tests	0.06
+write_iceberg	3.74
+govern	0.34
+Total	5.14
+Finance's five questions (margin in SAR; every revenue, cost and margin value is compared within 1 riyal by run_tests):
 
-The labs closest to each step:
+Question	Groups	Largest difference from the reference
+Q1 margin by month	3	0.09
+Q2 by customer type and city	13	0.03
+Q3 by supplier country at order time	5	0.10
+Q4 by category and month	18	0.07
+Q5 by city after freight	4	0.04
+Month	Mart margin	Reference	Difference
+2026-08	5,413,127.73	5,413,127.72	0.01
+2026-09	4,807,938.45	4,807,938.45	0.00
+2026-10	4,985,707.94	4,985,707.85	0.09
+Model
+Grain of the fact: one row per line of a confirmed order, (order_id, line_no). Freight and the as-of cost are per line, and question 2 to 5 cut the same lines by different dimensions; a coarser grain (order or month) could not answer Q3 (supplier country at the time of each line) or Q4 (category).
+Dimensions: dim_supplier is type 2 (one row per version, valid_from inclusive, valid_to exclusive) because Q3 asks for the supplier's country at order time, not today. Customers and products are type 1. Orders whose customer was deleted map to an Unknown member instead of being dropped.
+Cancelled orders and re-sent lines: only status = 'confirmed' orders enter the fact; stg_order_lines keeps one copy of each (order_id, line_no) (the extract re-sent one day's lines: 18,630 raw lines → 18,403).
+Freight: shipments carry freight per order; it is shared out over the order's lines in proportion to line revenue, so it is counted once. Test freight_allocated_once checks that each order's allocated freight sums back to the shipment's freight.
+Cost: each line joins the supplier price whose valid_from ≤ order_date ≤ valid_to, so a line is costed at the price valid on its order date, not today's price.
+Ingestion and history
+Supplier price API: paginated (next_cursor), read with retries (429 waits for Retry-After, 503 and network errors back off 0.5 s, 1 s, 2 s …). The highest updated_at loaded is stored in raw._load_state as the cursor; the next run asks only for newer records. Each version is keyed by (price_id, updated_at) and inserted with INSERT OR IGNORE, so a correction becomes a new version and a re-run adds nothing. First run: 127 versions; second run: 0.
+Supplier change feed (CDC): duplicates (the same change delivered 3 times) are removed by log position lsn, and changes are applied in lsn order, not arrival order, because one event arrived after a newer change to the same supplier. Starting from the 1 August snapshot, every create or update opens a new version; valid_to is the start of the next version (lead()); a delete closes the last version without opening a new one. Result: 52 versions, 19 current, 0 overlapping ranges, identical to data/reference/dim_supplier.csv.
+Contract and tests
+Contract: contracts/supplier_prices.odcs.yaml (ODCS v3.1.0, owner: procurement, ammar.basri). 15 checks: required columns, unique (price_id, updated_at), non-empty batch, non-null price_id, known product_id, cost a positive number (Arabic-Indic digits accepted), currency in SAR/USD/AED, unit in carton/piece.
+Gate: each batch lands first in a quarantine table raw.incoming; contract_gate.py compiles the rules to SQL and runs them. If any check fails, the step returns False, nothing is loaded and the mart is not rebuilt, so yesterday's mart stays in place. If all pass, the batch is appended to raw.supplier_prices (37 new versions for the fixed November batch).
+Tests on the mart: grain, keys, relationships (ANTI JOIN to each dimension), every line costed, no cancelled orders, freight counted once, no overlapping supplier versions, unique price versions, and the reconciliation with finance's five answers. Each test counts the rows that break its rule; 0 means pass.
+Orchestration and recovery
+The steps run in order in capstone/pipeline.py; each step is timed and recorded in the run report, and the contract result decides whether the refresh goes on.
 
-| Step | Start from |
-|---|---|
-| `ingest_supplier_api` | Lab 2.1 (cursor and keys), Lab 2.2 (the same with dlt) |
-| `ingest_supplier_changes` | Lab 2.3 |
-| cleaning costs and supplier names | Lab 2.4 |
-| `contract_gate` | Lab 3.3, `contract_gate.py` |
-| `build_models` | Lab 3.1 (grain, freight, cost as of the order date), Lab 3.2 (`models/`, SQLMesh) |
-| `run_tests` | Lab 1.2 and Lab 3.1 (reconciliation) |
-| `backfill`, and orchestration with retries | Lab 3.4 (Dagster): partitions, a retry policy, a blocking check |
-| `write_iceberg` | Lab 4.1 |
-| `govern` | Lab 4.4, `data/reference/classification.json` is **not** yours to copy: write your own register |
+Run log of the broken batch (--batch broken):
 
-You may replace the plain functions with Dagster assets, SQLMesh models or dlt resources. The starter's shape is a
-suggestion; the requirements above are not.
+contract: 2 of 15 checks failed on batch_2026-11-01.jsonl: ['cost_present', 'cost_positive_number']
+contract failed: ['cost_present', 'cost_positive_number'] - the mart is not refreshed
+Caught: the producer renamed cost to unit_cost, so the required column is missing and the cost rule cannot run.
+Not refreshed: raw.supplier_prices stays at 127 versions; no model, test, Iceberg snapshot or analyst copy is rebuilt (mart_refreshed: false in the report).
+After the fix: the fixed batch passes all 15 checks, then --backfill 2026-10 deletes and recomputes October in mart.margin_monthly inside one transaction, and the test backfill_other_months_untouched confirms August and September are unchanged.
+Table format
+The fact with its dimensions is written to Iceberg table mart.margin_lines (PyIceberg, SQLite catalogue under artifacts/capstone/iceberg/), partitioned by month of order_date (3 partitions).
+Each run is a new snapshot (overwrite); earlier snapshots stay readable. The run reads the first snapshot back (iceberg_earlier_snapshot_readable).
+Second engine: DuckDB reads the table (with iceberg_scan when the extension is available, otherwise over the PyIceberg Arrow scan) and its monthly margin matches finance's Q1 within 1 riyal.
+Governance
+Field	Level	Personal?	Why	Analyst sees
+customers.customer_id	Restricted	No	internal key	as is
+customers.name	Restricted	No	business name	as is
+customers.customer_type	Public	No	category	as is
+customers.city	Public	No	needed for Q2, Q5	as is
+customers.contact_name	Secret	Yes	a person's name	masked (initials)
+customers.mobile	Secret	Yes	a person's phone	masked (+966*******86)
+customers.email	Secret	Yes	a person's email	masked (***@domain)
+customers.cr_number	Restricted	No	legal identifier	dropped
+customers.credit_limit_sar	Secret	No	commercial terms	dropped
+customers.created_at	Restricted	No	not needed	dropped
+suppliers.supplier_id	Restricted	No	internal key	as is
+suppliers.name_en / name_ar	Restricted	No	business name	as is
+suppliers.country / currency	Public	No	needed for Q3	as is
+suppliers.payment_terms_days	Secret	No	contract terms	dropped
+suppliers.contact_name	Secret	Yes	a person's name	masked
+suppliers.contact_email	Secret	Yes	a person's email	masked
+suppliers.iban	Secret	No	bank account	dropped
+suppliers.contract_ref	Secret	No	contract	dropped
+Minimisation: only fields marked keep or mask leave the warehouse; dropped fields never reach the analyst.
+Masking: the analyst gets a separate database file, analyst.duckdb, opened read only.
+Access tests (8): every field classified at a national level; no personal field is Public; no full mobile number, full email or IBAN anywhere in the analyst database; dropped columns absent; the analyst cannot write; and Q5 still matches finance on the masked data.
+Evidence
+run_report_fixed.json: last fixed-batch run
+run_report_broken.json: last broken-batch run
+logs/: timestamped run logs of the three commands
+transcripts/: the coding assistant's conversation
+The commit history of this repository
+AI assistance
+I used Claude (an AI coding assistant) to read the brief, plan the work and draft the code of the eight steps, one step at a time. I ran every step myself in Colab, checked the outputs against the reference numbers and the tests above, and I can explain each transformation. The conversation is kept in evidence/transcripts/.
 
-## Timeline
+Limitations
+The mart costs lines from the cleaned price extract (raw.prices, read by models/stg_prices.sql); the API price versions are ingested, versioned and contract-checked but not yet wired into the cost model.
+Orchestration is plain Python, not Dagster: no scheduler, no partitioned assets, and retries only on the API.
 
-| When | What |
-|---|---|
-| Day 4, after Session 4 | Run the starter. Build ingestion and the contract gate. Copy `TEMPLATE_README.md` as your README. |
-| Day 4, evening | Build the models and the tests until finance's five answers reconcile. |
-| Day 5, morning | Orchestration and the broken batch, Iceberg, governance. Test a clean clone. Publish. |
-| Day 5, afternoon | The eight-minute defence. |
-
-## The defence (eight minutes)
-
-1. **Three minutes.** One modelling decision: what you chose, the alternative, and the number that shows it was right.
-2. **Three minutes.** A transformation the assessor selects from your repository: what it reads, what it writes and
-   what would break it.
-3. **Two minutes.** The run log of the broken batch: what was caught and what stayed in place.
-
-The assessor may ask about any decision in the README.
