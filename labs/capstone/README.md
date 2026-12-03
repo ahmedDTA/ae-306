@@ -4,7 +4,7 @@
 
 [Modern Data Engineering - SDAIA Academy](https://github.com/SDAIAAcademy/ae-306)
 
-**Author:** <!-- TODO: your full name --> Ahmed alkhayri
+**Author:** Ahmed Alkhayri
 **Engine and tools:** DuckDB (warehouse and SQL models), plain Python with a stored load state (ingestion), the ODCS contract compiled to SQL by `contract_gate.py`, PyIceberg with a SQLite catalogue (table format). Chosen because everything runs on a laptop CPU or in Colab with no Docker, keys or cloud account, and the whole pipeline finishes in about 5 seconds.
 
 ## How to run
@@ -154,7 +154,12 @@ contract failed: ['cost_present', 'cost_positive_number'] - the mart is not refr
 
 - [run_log.txt](labs/capstone/run_log.txt): timestamped log of the three runs (broken, fixed, backfill)
 - [run_report.json](labs/capstone/run_report.json): run report of the fixed-batch run
-- [run_broken.png](labs/capstone/run_broken.png), [run_fixed.png](labs/capstone/run_fixed.png), [run_backfill.png](labs/capstone/run_backfill.png): screenshots of the runs in Colab
+- Screenshots of the runs in Colab:
+  - [Screenshot 2026-12-03 114020.png](labs/capstone/Screenshot%202026-12-03%20114020.png)
+  - [Screenshot 2026-12-03 114335.png](labs/capstone/Screenshot%202026-12-03%20114335.png)
+  - [Screenshot 2026-12-03 115623.png](labs/capstone/Screenshot%202026-12-03%20115623.png)
+  - [Screenshot 2026-12-03 115635.png](labs/capstone/Screenshot%202026-12-03%20115635.png)
+  - [Screenshot 2026-12-03 115641.png](labs/capstone/Screenshot%202026-12-03%20115641.png)
 - The commit history of this repository
 
 ## AI assistance
