@@ -202,7 +202,61 @@ def backfill(month: str) -> int:
 @step
 def run_tests() -> dict:
     """Grain, keys, relationships and the reconciliation with finance's five answers (Lab 3.1)."""
-    raise NotImplementedError("your code here")
+    con = Q.connect(DB)
+    zero = {   # each query counts the rows that break the rule: 0 means pass
+        "fct_grain_one_row_per_order_line":
+            "SELECT count(*) - count(DISTINCT (order_id, line_no)) FROM mart.fct_order_line",
+        "fct_keys_not_null":
+            "SELECT count(*) FROM mart.fct_order_line WHERE order_id IS NULL OR line_no IS NULL OR customer_id IS NULL OR product_id IS NULL",
+        "fct_customer_in_dim":
+            "SELECT count(*) FROM mart.fct_order_line f ANTI JOIN mart.dim_customer d USING (customer_id)",
+        "fct_product_in_dim":
+            "SELECT count(*) FROM mart.fct_order_line f ANTI JOIN mart.dim_product d USING (product_id)",
+        "fct_supplier_version_found":
+            "SELECT count(*) FROM mart.fct_order_line f ANTI JOIN mart.dim_supplier d USING (supplier_key)",
+        "fct_every_line_costed":
+            "SELECT count(*) FROM mart.fct_order_line WHERE cost IS NULL OR cost <= 0",
+        "fct_only_confirmed_orders":
+            "SELECT count(*) FROM mart.fct_order_line f JOIN stg.orders o USING (order_id) WHERE o.status <> 'confirmed'",
+        "freight_allocated_once":
+            "SELECT count(*) FROM (SELECT f.order_id FROM mart.fct_order_line f JOIN stg.shipments s USING (order_id) "
+            "GROUP BY f.order_id, s.freight_sar HAVING abs(sum(f.freight) - s.freight_sar) > 0.01)",
+        "dim_supplier_no_overlaps":
+            "SELECT count(*) FROM mart.dim_supplier a JOIN mart.dim_supplier b USING (supplier_id) "
+            "WHERE a.valid_from < b.valid_from AND a.valid_to > b.valid_from",
+        "supplier_prices_unique_versions":
+            "SELECT count(*) - count(DISTINCT (price_id, updated_at)) FROM raw.supplier_prices",
+    }
+    tests = {name: con.execute(q).fetchall()[0][0] == 0 for name, q in zero.items()}
+
+    # finance's five questions, each answered from the mart and compared within one riyal
+    lines = """(SELECT f.*, strftime(f.order_date, '%Y-%m') AS month, c.city, c.customer_type, p.category,
+                       coalesce(s.country, 'Unknown') AS country
+                FROM mart.fct_order_line f JOIN mart.dim_customer c USING (customer_id)
+                JOIN mart.dim_product p USING (product_id) LEFT JOIN mart.dim_supplier s USING (supplier_key))"""
+    questions = {"q1_monthly": ["month"], "q2_type_city": ["customer_type", "city"], "q3_country_at_order": ["country"],
+                 "q4_category_month": ["category", "month"], "q5_city_after_freight": ["city"]}
+    answers = Q.reference("finance_answers")
+    for q, keys in questions.items():
+        k = ", ".join(keys)
+        mine = {tuple(r[:-4]): r[-4:] for r in con.execute(
+            f"SELECT {k}, sum(revenue), sum(cost), sum(revenue) - sum(cost), sum(revenue) - sum(cost) - sum(freight) "
+            f"FROM {lines} GROUP BY {k}").fetchall()}
+        ok = len(mine) == len(answers[q])
+        for a in answers[q]:
+            got = mine.get(tuple(a[x] for x in keys))
+            if got is None:
+                ok = False
+                continue
+            rev, cost, margin, after = (float(v) for v in got)
+            ok &= abs(rev - a["revenue"]) < 1 and abs(cost - a["cost"]) < 1 and abs(margin - a["margin"]) < 1
+            if "margin_after_freight" in a:
+                ok &= abs(after - a["margin_after_freight"]) < 1
+        tests[f"reconcile_{q}"] = ok
+    con.close()
+    REPORT["tests"].update(tests)
+    print(f"  {sum(tests.values())} of {len(tests)} tests passed")
+    return tests
 
 
 @step
