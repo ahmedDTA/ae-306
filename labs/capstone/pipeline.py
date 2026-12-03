@@ -184,7 +184,13 @@ def contract_gate(batch_file: str) -> bool:
 @step
 def build_models() -> dict:
     """Staging, dimensions, the fact at order-line grain and the monthly mart (Labs 3.1 and 3.2)."""
-    raise NotImplementedError("your code here")
+    con = Q.connect(DB)
+    # the models in labs/models run in dependency order (Q.MODEL_ORDER): stg -> dims -> fct_order_line -> margin_monthly
+    built = Q.build_models(con)
+    counts = {t: con.execute(f"SELECT count(*) FROM {t}").fetchall()[0][0] for t in built}
+    con.close()
+    print(f"  built {len(built)} models; fct_order_line has {counts['mart.fct_order_line']:,} rows")
+    return counts
 
 
 @step
